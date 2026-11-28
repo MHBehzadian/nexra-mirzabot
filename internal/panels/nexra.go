@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -42,7 +43,35 @@ func (m *Manager) NexraLogin(panel db.Row) map[string]any {
 			return e
 		}
 	}
-	return map[string]any{"error": NexraErrorMessage(body, "Nexra login failed")}
+	return map[string]any{"error": NexraErrorMessage(body, "Nexra login failed: "+notNexra(r, nexraBase(panel)+"/login"))}
+}
+
+var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// notNexra says what answered instead of Nexra Panel: the HTTP code and the
+// page's title (a Cloudflare or nginx error page when the panel is down, the
+// panel's own page when the address is wrong).
+func notNexra(r resp, url string) string {
+	what := strings.TrimSpace(string(r.body))
+	if m := reTitle.FindSubmatch(r.body); m != nil {
+		what = strings.TrimSpace(string(m[1]))
+	}
+	if rs := []rune(what); len(rs) > 80 {
+		what = string(rs[:80]) + "…"
+	}
+	hint := ""
+	switch {
+	case r.code >= 500:
+		hint = " — Nexra Panel or the server in front of it is down"
+	case r.code == 404 || r.code == 405 || r.code == 200:
+		hint = " — check the address of Nexra Panel (with its path, like /dashboard)"
+	case r.code == 403:
+		hint = " — blocked before it reached Nexra Panel (Cloudflare/firewall)"
+	}
+	if what == "" {
+		what = "empty answer"
+	}
+	return fmt.Sprintf("HTTP %d from %s (%s)%s", r.code, url, what, hint)
 }
 
 // NexraErrorMessage extracts a readable message from a Nexra/FastAPI reply.
@@ -106,7 +135,11 @@ func (m *Manager) nexraRequest(panel db.Row, method, path string, payload any) m
 	if r.err != nil {
 		return map[string]any{"detail": r.err.Error(), nexraNoAnswer: true}
 	}
-	return jsonObj(r.body)
+	out := jsonObj(r.body)
+	if out == nil {
+		return map[string]any{"detail": notNexra(r, nexraBase(panel)+path)}
+	}
+	return out
 }
 
 // NexraDashboard is nexra_dashboard().
