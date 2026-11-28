@@ -7,6 +7,9 @@
 #     N=$(bash install.sh free-number) TOKEN='123:abc' DOMAIN='bot7.example.com' ADMIN='123456789' \
 #     NEXRA_SECRET='secret' CERT_EMAIL='you@example.com' EXTRA_ADMINS='987654321' bash install.sh
 #
+#   A domain bot needs only TOKEN, ADMIN and DOMAIN too: NEXRA_SECRET is random
+#   when not given, CERT_EMAIL is optional, nginx/certbot/MariaDB are installed.
+#
 #   New bot with NO domain (runs on this server's IP and polls Telegram, so
 #   no DNS, nginx or certbot; MariaDB is installed if it is missing):
 #     N=$(bash install.sh free-number) TOKEN='123:abc' ADMIN='123456789' bash install.sh
@@ -663,6 +666,16 @@ ensure_mysql() {
     mysql -N -e "SELECT 1" >/dev/null 2>&1 || die "mysql does not answer as root (is the database running?)"
 }
 
+# ensure_web: nginx and certbot, installed if missing (for a bot on a domain)
+ensure_web() {
+    command -v nginx >/dev/null && command -v certbot >/dev/null && return 0
+    command -v apt-get >/dev/null || die "nginx/certbot are not installed (and no apt-get to install them)"
+    say "installing nginx and certbot"
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx certbot python3-certbot-nginx >/dev/null
+    systemctl enable --now nginx 2>/dev/null || true
+}
+
 # bot_url N: the address Nexra Panel and the Android app reach the bot at
 bot_url() {
     local f="$ETC/bot$1.env" u
@@ -672,8 +685,9 @@ bot_url() {
 }
 
 # cmd_new_ip: a new bot with no domain. It polls Telegram for its updates, so
-# no webhook, nginx or certificate is needed; Nexra Panel and the auto-confirm
-# app reach it at http://<server ip>:<port>.
+# no webhook, nginx or certificate is needed; Nexra Panel reaches it at
+# http://<server ip>:<port>. The auto-confirm Android app and the online
+# payment gateways need HTTPS, so a bot that uses them goes on a domain.
 cmd_new_ip() {
     N="${N:?set N= (bot number, e.g. 7)}"
     TOKEN="${TOKEN:?set TOKEN= (bot token from @BotFather)}"
@@ -762,8 +776,8 @@ cmd_new() {
     if [ -z "${DOMAIN:-}" ]; then cmd_new_ip; return; fi
     DOMAIN="${DOMAIN:?set DOMAIN= (domain of this bot, A record must already point here)}"
     ADMIN="${ADMIN:?set ADMIN= (your numeric Telegram id)}"
-    NEXRA_SECRET="${NEXRA_SECRET:?set NEXRA_SECRET= (secret code that gates panel management)}"
-    CERT_EMAIL="${CERT_EMAIL:?set CERT_EMAIL= (email for the SSL certificate)}"
+    NEXRA_SECRET="${NEXRA_SECRET:-$(openssl rand -hex 8)}"
+    CERT_EMAIL="${CERT_EMAIL:-}" # optional: without it the certificate is registered with no email
     DBPASS="${DBPASS:-$(openssl rand -hex 12)}"
     BACKUP_MINUTE="${BACKUP_MINUTE:-$((RANDOM % 60))}"
     EXTRA_ADMINS="${EXTRA_ADMINS:-}"
@@ -772,7 +786,8 @@ cmd_new() {
 
     [ -e "$CFG" ] && die "$CFG already exists; bot $N is installed"
     getent hosts "$DOMAIN" >/dev/null || die "DNS for $DOMAIN is not set yet; point the A record here first"
-    for t in nginx certbot mysql; do command -v "$t" >/dev/null || die "$t is not installed"; done
+    ensure_mysql
+    ensure_web
     # never build on top of something another bot already uses
     [ -n "$(mysql -N -e "SHOW DATABASES LIKE '$DBNAME'")" ] && die "database $DBNAME already exists; pick another N (bash $0 free-number)"
     [ -n "$(mysql -N -e "SELECT 1 FROM mysql.user WHERE User='$DBUSER'")" ] && die "database user $DBUSER already exists; pick another N"
@@ -829,7 +844,10 @@ EOF
     nginx -t && systemctl reload nginx
 
     say "SSL certificate"
-    certbot --nginx -d "$DOMAIN" --agree-tos --redirect --no-eff-email -m "$CERT_EMAIL"
+    local email=(--register-unsafely-without-email)
+    [ -n "$CERT_EMAIL" ] && email=(-m "$CERT_EMAIL")
+    certbot --nginx -d "$DOMAIN" --agree-tos --redirect --no-eff-email --non-interactive "${email[@]}" ||
+        die "the SSL certificate for $DOMAIN was refused; check that its A record points at this server and port 80 is open"
     wait_healthy "https://$DOMAIN/healthz" 20 || die "https://$DOMAIN/healthz does not answer"
 
     say "webhook"
