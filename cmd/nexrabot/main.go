@@ -549,6 +549,8 @@ func cmdPanelRegister(args []string) {
 		"ignore_ids": ignoreIDs,
 		// the bot started over (install.sh reset): pick its owner again
 		"reassign": os.Getenv("NEXRA_PANEL_REASSIGN") == "1",
+		// NEXRA_PANEL_OWNER=<panel admin username>: give it to that admin
+		"owner": strings.TrimSpace(os.Getenv("NEXRA_PANEL_OWNER")),
 	})
 	if err != nil {
 		die("panel refused the bot: %v", err)

@@ -6,6 +6,8 @@
 #   admins, e.g. the seller, whose panel account then gets the bot):
 #     N=$(bash install.sh free-number) TOKEN='123:abc' DOMAIN='bot7.example.com' ADMIN='123456789' \
 #     NEXRA_SECRET='secret' CERT_EMAIL='you@example.com' EXTRA_ADMINS='987654321' bash install.sh
+#   NEXRA_PANEL_OWNER='reseller' gives the bot to that Nexra Panel admin by
+#   username instead of finding the owner by Telegram id.
 #
 #   Move a running PHP bot to Go (same database, same webhook, no downtime):
 #     N=7 bash install.sh migrate          # PHP_DIR=/var/www/html/botmirzapanel7 by default

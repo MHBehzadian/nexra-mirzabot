@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/MHBehzadian/nexra-mirzabot/internal/bot"
 	"github.com/MHBehzadian/nexra-mirzabot/internal/db"
@@ -46,6 +47,9 @@ func (a *API) createPanel(w http.ResponseWriter, r *http.Request) {
 	}
 	d := a.B.DB
 	name, typ, url := f.str("name"), f.str("type"), f.str("url")
+	if typ == "nexra" && url == "" {
+		url = nexraDefault(a.B.Cfg.NexraURL) // every bot sells from the same Nexra Panel
+	}
 	switch {
 	case name == "":
 		fail(w, 400, "name is required")
@@ -66,6 +70,9 @@ func (a *API) createPanel(w http.ResponseWriter, r *http.Request) {
 	}
 	if typ == "nexra" {
 		mu := f.str("marzban_url_direct")
+		if mu == "" {
+			mu = nexraDefault(a.B.Cfg.NexraMarzbanURL)
+		}
 		if !validURL(mu) {
 			fail(w, 400, "marzban_url_direct is required for a Nexra panel")
 			return
@@ -245,4 +252,13 @@ func jmapS(m map[string]any, k string) string {
 	default:
 		return jsonOf(v)
 	}
+}
+
+// nexraDefault is a fixed Nexra address from the config, or "" when the
+// config says to ask for it.
+func nexraDefault(u string) string {
+	if strings.EqualFold(u, "ask") || !validURL(u) {
+		return ""
+	}
+	return u
 }
