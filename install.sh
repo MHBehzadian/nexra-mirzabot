@@ -6,6 +6,8 @@
 #   admins, e.g. the seller, whose panel account then gets the bot):
 #     N=$(bash install.sh free-number) TOKEN='123:abc' DOMAIN='bot7.example.com' ADMIN='123456789' \
 #     NEXRA_SECRET='secret' CERT_EMAIL='you@example.com' EXTRA_ADMINS='987654321' bash install.sh
+#   NEXRA_PANEL_OWNER='reseller' gives the bot to that Nexra Panel admin by
+#   username instead of finding the owner by Telegram id.
 #
 #   A domain bot needs only TOKEN, ADMIN and DOMAIN too: NEXRA_SECRET is random
 #   when not given, CERT_EMAIL is optional, nginx/certbot/MariaDB are installed.
@@ -52,7 +54,7 @@
 #     bash install.sh panel-update
 #
 # Optional: NEXRABOT_BIN=/path/to/nexrabot uses a local binary instead of
-# downloading the latest release; RELEASE=v6.0.11 pins a release.
+# downloading the latest release; RELEASE=v6.0.12 pins a release.
 # =============================================================================
 set -Eeuo pipefail
 
@@ -275,6 +277,11 @@ cmd_panel_update() {
         (cd "$PANEL_DIR" && docker compose "${files[@]}" up -d --no-build --force-recreate "$PANEL_SERVICE")
         die "panel update failed; the old panel runs again (logs: docker logs $PANEL_C)"
     fi
+    # only the newest previous image is kept, so updates don't fill the disk
+    docker images --format '{{.Repository}}:{{.Tag}}' | grep '^nexra-panel-previous:' | grep -vxF "$old" |
+        xargs -r docker rmi >/dev/null 2>&1 || true
+    # and only the last 3 panel data backups
+    ls -1t "$BACKUPS"/panel-data-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
     say "Nexra Panel updated (previous image kept as $old)"
 }
 

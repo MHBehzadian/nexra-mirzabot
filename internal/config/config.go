@@ -14,6 +14,13 @@ import (
 	"syscall"
 )
 
+// The Nexra Panel and the Marzban behind it that every bot sells from unless
+// its config says NEXRA_URL= / NEXRA_MARZBAN_URL= (or "ask").
+const (
+	DefaultNexraURL        = "https://weare.nexradns.site/dashboard"
+	DefaultNexraMarzbanURL = "https://drdash.nexradns.site:8000"
+)
+
 type Config struct {
 	Path string
 
@@ -22,6 +29,11 @@ type Config struct {
 	Domain      string // $domainhosts (host and optional path, no scheme, no trailing /)
 	BotUsername string // $usernamebot
 	NexraSecret string // NEXRA_SECRET_CODE
+
+	// Addresses a new Nexra-type panel gets without asking: Nexra Panel
+	// (with its path) and the real Marzban behind it. "ask" asks again.
+	NexraURL        string
+	NexraMarzbanURL string
 
 	DBHost   string
 	DBPort   string
@@ -103,32 +115,34 @@ func Load(path string) (*Config, error) {
 		return def
 	}
 	c := &Config{
-		Path:          path,
-		BotToken:      get("BOT_TOKEN", ""),
-		AdminID:       get("ADMIN_ID", ""),
-		Domain:        strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(get("DOMAIN", ""), "https://"), "http://"), "/"),
-		BotUsername:   strings.TrimPrefix(get("BOT_USERNAME", ""), "@"),
-		NexraSecret:   get("NEXRA_SECRET", ""),
-		DBHost:        get("DB_HOST", "localhost"),
-		DBPort:        get("DB_PORT", "3306"),
-		DBSocket:      get("DB_SOCKET", ""),
-		DBName:        get("DB_NAME", ""),
-		DBUser:        get("DB_USER", ""),
-		DBPass:        get("DB_PASS", ""),
-		Listen:        get("LISTEN", "127.0.0.1:8080"),
-		WebhookSecret: get("WEBHOOK_SECRET", ""),
-		Updates:       strings.ToLower(strings.TrimSpace(get("UPDATES", "webhook"))),
-		CheckTGIP:     get("CHECK_TELEGRAM_IP", "1") != "0",
-		TelegramAPI:   strings.TrimRight(get("TELEGRAM_API", "https://api.telegram.org"), "/"),
-		APIOwnerKey:   get("API_OWNER_KEY", ""),
-		APIManagerKey: get("API_MANAGER_KEY", ""),
-		DataDir:       get("DATA_DIR", "/var/lib/nexrabot"),
-		PublicURL:     strings.TrimRight(get("PUBLIC_URL", ""), "/"),
-		LegacyPHPDir:  get("LEGACY_PHP_DIR", ""),
-		DisableCrons:  get("DISABLE_CRONS", "0") == "1",
-		SyncUpdates:   get("SYNC_UPDATES", "0") == "1",
-		TelegramProxy: get("TELEGRAM_PROXY", ""),
-		LogLevel:      get("LOG_LEVEL", "info"),
+		Path:            path,
+		BotToken:        get("BOT_TOKEN", ""),
+		AdminID:         get("ADMIN_ID", ""),
+		Domain:          strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(get("DOMAIN", ""), "https://"), "http://"), "/"),
+		BotUsername:     strings.TrimPrefix(get("BOT_USERNAME", ""), "@"),
+		NexraSecret:     get("NEXRA_SECRET", ""),
+		NexraURL:        strings.TrimRight(get("NEXRA_URL", DefaultNexraURL), "/"),
+		NexraMarzbanURL: strings.TrimRight(get("NEXRA_MARZBAN_URL", DefaultNexraMarzbanURL), "/"),
+		DBHost:          get("DB_HOST", "localhost"),
+		DBPort:          get("DB_PORT", "3306"),
+		DBSocket:        get("DB_SOCKET", ""),
+		DBName:          get("DB_NAME", ""),
+		DBUser:          get("DB_USER", ""),
+		DBPass:          get("DB_PASS", ""),
+		Listen:          get("LISTEN", "127.0.0.1:8080"),
+		WebhookSecret:   get("WEBHOOK_SECRET", ""),
+		Updates:         strings.ToLower(strings.TrimSpace(get("UPDATES", "webhook"))),
+		CheckTGIP:       get("CHECK_TELEGRAM_IP", "1") != "0",
+		TelegramAPI:     strings.TrimRight(get("TELEGRAM_API", "https://api.telegram.org"), "/"),
+		APIOwnerKey:     get("API_OWNER_KEY", ""),
+		APIManagerKey:   get("API_MANAGER_KEY", ""),
+		DataDir:         get("DATA_DIR", "/var/lib/nexrabot"),
+		PublicURL:       strings.TrimRight(get("PUBLIC_URL", ""), "/"),
+		LegacyPHPDir:    get("LEGACY_PHP_DIR", ""),
+		DisableCrons:    get("DISABLE_CRONS", "0") == "1",
+		SyncUpdates:     get("SYNC_UPDATES", "0") == "1",
+		TelegramProxy:   get("TELEGRAM_PROXY", ""),
+		LogLevel:        get("LOG_LEVEL", "info"),
 	}
 	c.Workers, _ = strconv.Atoi(get("WORKERS", "16"))
 	if c.Workers <= 0 {
@@ -230,6 +244,12 @@ func (c *Config) Write(path string) error {
 	}
 	if c.LegacyPHPDir != "" {
 		lines = append(lines, "LEGACY_PHP_DIR="+c.LegacyPHPDir)
+	}
+	if c.NexraURL != "" && c.NexraURL != DefaultNexraURL {
+		lines = append(lines, "NEXRA_URL="+c.NexraURL)
+	}
+	if c.NexraMarzbanURL != "" && c.NexraMarzbanURL != DefaultNexraMarzbanURL {
+		lines = append(lines, "NEXRA_MARZBAN_URL="+c.NexraMarzbanURL)
 	}
 	if c.TelegramAPI != "" && c.TelegramAPI != "https://api.telegram.org" {
 		lines = append(lines, "TELEGRAM_API="+c.TelegramAPI)

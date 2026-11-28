@@ -287,6 +287,13 @@ func (c *Ctx) admPanelAdd() bool {
 		}
 		c.savedata(false, "name", c.text)
 		if c.userdata()["type"] == "nexra" {
+			if u := c.nexraDefault(c.b.Cfg.NexraURL); u != "" {
+				// the address is fixed for every bot; only the reseller's login is asked
+				c.savedata(false, "url_panel", u)
+				c.sendHTML(c.fromID, "🔗 آدرس Nexra Panel: <code>"+escapeHTML(u)+"</code>\n\n👤 یوزرنیم ادمین در Nexra Panel را وارد کنید:", backAdm)
+				c.step("nexra_get_nexra_username")
+				return true
+			}
 			c.sendHTML(c.fromID, "🔗 آدرس Nexra Panel را همراه با مسیرش وارد کنید (مثال: https://panel.example.com/dashboard):", backAdm)
 			c.step("nexra_get_nexra_url")
 			return true
@@ -307,25 +314,20 @@ func (c *Ctx) admPanelAdd() bool {
 		c.step("nexra_get_nexra_password")
 	case c.stepIs("nexra_get_nexra_password"):
 		c.savedata(false, "password_panel", c.text)
-		c.sendHTML(c.fromID, "🔗 آدرس واقعیِ مرزبان (بدون واسطه) را وارد کنید:", backAdm)
-		c.step("nexra_get_marzban_url")
+		marz := c.nexraDefault(c.b.Cfg.NexraMarzbanURL)
+		if marz == "" {
+			c.sendHTML(c.fromID, "🔗 آدرس واقعیِ مرزبان (بدون واسطه) را وارد کنید:", backAdm)
+			c.step("nexra_get_marzban_url")
+			return true
+		}
+		c.text = marz
+		c.addNexraPanel(backAdm)
 	case c.stepIs("nexra_get_marzban_url"):
 		if !filterValidateURL(c.text) {
 			c.sendHTML(c.fromID, T("Admin.managepanel.Invalid-domain"), backAdm)
 			return true
 		}
-		u := c.userdata()
-		_, err := d.Exec("INSERT INTO marzban_panel (name_panel,url_panel,username_panel,password_panel,type,inboundid,sublink,configManual,MethodUsername,statusTest,status,onholdstatus,marzban_url_direct,marzban_username_direct,marzban_password_direct) VALUES (?, ?, ?, ?, ?,?,?,?,?,?,?,?,?,?,?)",
-			u["name"], u["url_panel"], u["username_panel"], u["password_panel"], u["type"], "0", "onsublink", "offconfig", T("users.customidAndRandom"), "ontestshowpanel", "activepanel", "offonhold", c.text, u["username_panel"], u["password_panel"])
-		if err != nil {
-			c.step("home")
-			c.sendHTML(c.fromID, "❌ ذخیره‌ی پنل انجام نشد:\n<code>"+escapeHTML(err.Error())+"</code>", kbAdmin())
-			return true
-		}
-		c.sendHTML(c.fromID, T("Admin.managepanel.addedpanel"), backAdm)
-		c.sendHTML(c.fromID, "🥳", kbAdmin())
-		c.sendHTML(c.fromID, T("Admin.managepanel.notenexra"), nil)
-		c.step("home")
+		c.addNexraPanel(backAdm)
 	case c.stepIs("add_link_panel"):
 		if !filterValidateURL(c.text) {
 			c.sendHTML(c.fromID, T("Admin.managepanel.Invalid-domain"), backAdm)
@@ -677,4 +679,33 @@ func (c *Ctx) admShop() bool {
 		c.step("home")
 	}
 	return false
+}
+
+// addNexraPanel saves the Nexra-type panel being added; c.text is the
+// address of the Marzban behind it.
+func (c *Ctx) addNexraPanel(backAdm *tg.ReplyKeyboard) {
+	d := c.db()
+	// read back what was saved, this step's password included
+	// (c.userdata() holds the row as it was when this message came in)
+	c.user["Processing_value"] = d.Select("user", "Processing_value", "id", c.fromID)["Processing_value"]
+	u := c.userdata()
+	_, err := d.Exec("INSERT INTO marzban_panel (name_panel,url_panel,username_panel,password_panel,type,inboundid,sublink,configManual,MethodUsername,statusTest,status,onholdstatus,marzban_url_direct,marzban_username_direct,marzban_password_direct) VALUES (?, ?, ?, ?, ?,?,?,?,?,?,?,?,?,?,?)",
+		u["name"], u["url_panel"], u["username_panel"], u["password_panel"], u["type"], "0", "onsublink", "offconfig", T("users.customidAndRandom"), "ontestshowpanel", "activepanel", "offonhold", c.text, u["username_panel"], u["password_panel"])
+	if err != nil {
+		c.step("home")
+		c.sendHTML(c.fromID, "❌ ذخیره‌ی پنل انجام نشد:\n<code>"+escapeHTML(err.Error())+"</code>", kbAdmin())
+		return
+	}
+	c.sendHTML(c.fromID, T("Admin.managepanel.addedpanel"), backAdm)
+	c.sendHTML(c.fromID, "🥳", kbAdmin())
+	c.sendHTML(c.fromID, T("Admin.managepanel.notenexra"), nil)
+	c.step("home")
+}
+
+// nexraDefault is a fixed Nexra address from the config, or "" to ask.
+func (c *Ctx) nexraDefault(u string) string {
+	if u == "" || strings.EqualFold(u, "ask") || !filterValidateURL(u) {
+		return ""
+	}
+	return u
 }
