@@ -144,7 +144,10 @@ func (c *Ctx) secBuy() bool {
 		return c.buyUsernameChoice()
 	case c.stepIs("endstepuser") || c.m(`prodcutservice_(.*)`):
 		return c.buildInvoice()
-	case (c.stepIs("payment") && c.datain == "confirmandgetservice") || c.datain == "confirmandgetserviceDiscount":
+	// both need the invoice still open: a second tap (or one on an old
+	// invoice) would build the same account again (index.php let the
+	// discount button through at any step)
+	case c.stepIs("payment") && (c.datain == "confirmandgetservice" || c.datain == "confirmandgetserviceDiscount"):
 		return c.payFromBalance()
 	case c.datain == "aptdc":
 		c.sendHTML(c.fromID, T("users.Discount.getcodesell"), c.kbBackUser())
@@ -248,7 +251,6 @@ func (c *Ctx) buildInvoice() bool {
 
 func (c *Ctx) payFromBalance() bool {
 	d := c.db()
-	pm := c.b.PM
 	c.edit(c.textCallback, ik())
 	parts := strings.Split(c.user.S("Processing_value_four"), "_")
 	p := c.productFor(c.user.S("Processing_value_one"), c.user.S("Processing_value"))
@@ -300,7 +302,7 @@ func (c *Ctx) payFromBalance() bool {
 	if p.S("Service_time") != "0" {
 		expire = php.PlusDaysUnix(p.S("Service_time"))
 	}
-	out := pm.CreateUser(panel.S("name_panel"), userAc, expire, php.Floatval(p.S("Volume_constraint"))*math.Pow(1024, 3), false)
+	out, userAc := c.b.createUserRetry(panel.S("name_panel"), userAc, expire, php.Floatval(p.S("Volume_constraint"))*math.Pow(1024, 3), false, idInvoice)
 	if !out.Isset("username") {
 		c.sendHTML(c.fromID, T("users.sell.ErrorConfig"), c.kbMain())
 		msg := sprintf("users.buy.errorInCreate", out.MsgJSON(), c.fromID, c.username)

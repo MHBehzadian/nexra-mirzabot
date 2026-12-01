@@ -85,7 +85,7 @@ func (c *Ctx) secUserTest() bool {
 	}
 	expire := php.PlusHoursUnix(c.setting.S("time_usertest"))
 	dataLimit := c.setting.F("val_usertest") * 1048576
-	out := c.b.PM.CreateUser(namePanel, userAc, expire, dataLimit, true)
+	out, userAc := c.b.createUserRetry(namePanel, userAc, expire, dataLimit, true, "")
 	if !out.Isset("username") {
 		c.send(c.fromID, T("users.usertest.errorcreat"), c.kbMain(), "html")
 		msg := sprintf("users.buy.errorInCreate", out.MsgJSON(), c.fromID, c.username)

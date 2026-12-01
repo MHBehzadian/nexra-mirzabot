@@ -6,6 +6,9 @@ the panel state (users) lives in memory. Control endpoints:
   GET  /__log/<token>      -> JSON list of recorded Telegram calls
   POST /__clear/<token>    -> forget that token's calls
   POST /__fail/<n>         -> make the next n panel user-creations fail
+  POST /__taken/<prefix>   -> the next creation of a name starting with prefix
+                              says "already exists" (a user of another admin,
+                              which this admin's lookups cannot see)
 """
 import cgi
 import io
@@ -21,6 +24,7 @@ CALLS = {}           # token -> [ {method, params} ]
 MSG_ID = [1000]
 USERS = {}           # marzban username -> dict
 FAIL = [0]
+TAKEN = []           # name prefixes whose next creation clashes
 NEXRA_TRAFFIC = [500 * 1024 ** 3]
 
 
@@ -114,6 +118,10 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/__fail/"):
             FAIL[0] = int(p[8:])
             return self.send(200, {"ok": True})
+        if p.startswith("/__taken/"):
+            with LOCK:
+                TAKEN.append(urllib.parse.unquote(p[9:]))
+            return self.send(200, {"ok": True})
         if p.startswith("/__users"):
             with LOCK:
                 return self.send(200, USERS)
@@ -181,6 +189,10 @@ class H(BaseHTTPRequestHandler):
                 if FAIL[0] > 0:
                     FAIL[0] -= 1
                     return self.send(500, {"detail": "simulated failure"})
+                hit = next((t for t in TAKEN if name.startswith(t)), None)
+                if hit is not None:
+                    TAKEN.remove(hit)
+                    return self.send(409, {"detail": "User already exists"})
                 if name in USERS:
                     return self.send(409, {"detail": "User already exists"})
                 USERS[name] = marzban_user(name, data)

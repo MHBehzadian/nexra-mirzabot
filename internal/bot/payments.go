@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MHBehzadian/nexra-mirzabot/internal/db"
@@ -119,14 +120,25 @@ func (b *Bot) DirectPayment(orderID string, ctx *Ctx) {
 	buyer := d.Select("user", "*", "id", rep.S("id_user"))
 	parts := strings.Split(rep.S("invoice"), "|")
 	if parts[0] == "getconfigafterpay" && len(parts) > 1 {
+		// one purchase at a time: two payments for the same invoice (two
+		// receipts confirmed together) must not build the account twice
+		l := b.invoiceLock(parts[1])
+		l.Lock()
+		defer l.Unlock()
 		inv := d.One("SELECT * FROM invoice WHERE username = ? AND Status = 'unpaid' LIMIT 1", parts[1])
+		if inv == nil && d.Exists("invoice", "username", parts[1]) {
+			// already delivered by another payment: this one goes to the wallet
+			b.Log.Printf("payment %s: purchase %s was already delivered; crediting the wallet", orderID, parts[1])
+			goto topUp
+		}
 		userAc := inv.S("username")
 		panel := d.Select("marzban_panel", "*", "name_panel", inv.S("Service_location"))
 		var expire int64
 		if php.Intval(inv.S("Service_time")) != 0 {
 			expire = php.PlusDaysUnix(inv.S("Service_time"))
 		}
-		out := b.PM.CreateUser(panel.S("name_panel"), userAc, expire, php.Floatval(inv.S("Volume"))*math.Pow(1024, 3), false)
+		out, userAc := b.createUserRetry(panel.S("name_panel"), userAc, expire, php.Floatval(inv.S("Volume"))*math.Pow(1024, 3), false, inv.S("id_invoice"))
+		inv = d.Select("invoice", "*", "id_invoice", inv.S("id_invoice"))
 		if !out.Isset("username") {
 			c.sendHTML(buyer.S("id"), T("users.sell.ErrorConfig"), c.kbMainFor(buyer.S("id")))
 			msg := sprintf("users.buy.errorInCreate", out.MsgJSON(), buyer.S("id"), buyer.S("username"))
@@ -175,6 +187,7 @@ func (b *Bot) DirectPayment(orderID string, ctx *Ctx) {
 		}
 		return
 	}
+topUp:
 	d.Update("user", "Balance", php.Intval(buyer.S("Balance"))+php.Intval(rep.S("price")), "id", rep.S("id_user"))
 	d.Update("Payment_report", "payment_Status", "paid", "id_order", rep.S("id_order"))
 	if rep.S("Payment_Method") == "cart to cart" && c.callbackQueryID != "" {
@@ -192,4 +205,10 @@ func (b *Bot) systemCtx() *Ctx {
 	c.user = db.Row{}
 	c.loadTexts()
 	return c
+}
+
+// invoiceLock serialises work on one purchase (by its service username).
+func (b *Bot) invoiceLock(username string) *sync.Mutex {
+	v, _ := b.locks.LoadOrStore("invoice:"+username, &sync.Mutex{})
+	return v.(*sync.Mutex)
 }

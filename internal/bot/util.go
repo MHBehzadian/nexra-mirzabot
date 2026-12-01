@@ -3,6 +3,7 @@ package bot
 import (
 	crand "crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"strings"
 
@@ -180,6 +181,13 @@ func wordName(s string) bool {
 
 // generateUsername is functions.php generateUsername(); "" for an unknown method.
 func (c *Ctx) generateUsername(method, tgUsername, random, typed string) string {
+	// No Telegram username: every such customer would share "not_username_…"
+	// (and, with "username + order", the very same names), clashing with
+	// each other across bots selling from one panel. Their numeric id is
+	// unique, so it stands in.
+	if u := strings.TrimSpace(tgUsername); u == "" || strings.EqualFold(u, "NOT_USERNAME") || strings.EqualFold(u, "none") {
+		tgUsername = c.fromID
+	}
 	switch method {
 	case T("users.customidAndRandom"):
 		return c.fromID + "_" + random
@@ -201,4 +209,38 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = crand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// usernameClash says whether a failed create failed because the name is
+// already used on the panel (by another bot or reseller on the same panel,
+// which the bot's own check cannot always see).
+func usernameClash(out panels.Out) bool {
+	m := strings.ToLower(out.MsgJSON() + " " + fmt.Sprint(out["detail"]))
+	return strings.Contains(m, "already exist") || strings.Contains(m, "duplicate")
+}
+
+// freshUsername is userAc with a new random tail, within Marzban's 32 chars.
+func freshUsername(userAc string) string {
+	tail := "_" + randHex(3)
+	if len(userAc)+len(tail) > 32 {
+		userAc = userAc[:32-len(tail)]
+	}
+	return userAc + tail
+}
+
+// createUserRetry creates the account, and when the name turns out to be
+// taken on the panel, tries again (twice) under a fresh name, moving the
+// invoice idInvoice (if any) to it. It returns the result and the name used.
+func (b *Bot) createUserRetry(panelName, userAc string, expire int64, dataLimit float64, isTest bool, idInvoice string) (panels.Out, string) {
+	out := b.PM.CreateUser(panelName, userAc, expire, dataLimit, isTest)
+	for i := 0; i < 2 && !out.Isset("username") && usernameClash(out); i++ {
+		next := freshUsername(userAc)
+		b.Log.Printf("username %s is taken on panel %s; trying %s", userAc, panelName, next)
+		if idInvoice != "" {
+			b.DB.Exec("UPDATE invoice SET username = ? WHERE id_invoice = ?", next, idInvoice)
+		}
+		userAc = next
+		out = b.PM.CreateUser(panelName, userAc, expire, dataLimit, isTest)
+	}
+	return out, userAc
 }
