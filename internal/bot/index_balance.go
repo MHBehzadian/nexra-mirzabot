@@ -125,7 +125,7 @@ func (c *Ctx) cardToCard() {
 			amount = res
 			c.setUser("Processing_value", amount)
 			c.user.Set("Processing_value", itoa(amount))
-			note = AutopayPriceNote(amount)
+			note = AutopayPriceNote(amount, c.b.AutopayAmountMode() == AutopayUnique)
 		}
 	}
 	waiting := note != ""

@@ -47,8 +47,14 @@ func (b *Bot) autopayPanelText() string {
 	if s.S("device_info") != "" {
 		dev = "دستگاه: " + s.S("device_info") + "\n"
 	}
+	mode := "🔐 مبلغ اختصاصی (توصیه‌شده): چند تومان به مبلغ هر سفارش اضافه می‌شود تا هر واریز دقیقاً به سفارش خودش وصل شود."
+	if b.AutopayAmountMode() == AutopayExact {
+		mode = "💵 مبلغ ثابت: همان قیمت به مشتری گفته می‌شود و اولین واریز با آن مبلغ، قدیمی‌ترین سفارشِ منتظرِ همان مبلغ را تأیید می‌کند. " +
+			"اگر دو نفر هم‌زمان منتظر یک مبلغ باشند، ممکن است پرداخت یکی به حساب دیگری بنشیند."
+	}
 	return "💳 <b>تأیید خودکار پرداخت</b>\n\n" +
 		"وضعیت: " + state + "\n" +
+		"روش مبلغ: " + mode + "\n" +
 		"آخرین ارتباط گوشی: " + seen + "\n" + dev +
 		"\nپرداخت‌های در انتظار واریز: " + itoa(open) + "\n" +
 		"پرداخت‌های خودکار تأییدشده: " + itoa(paid) + "\n" +
@@ -61,7 +67,15 @@ func (b *Bot) autopayPanelKeyboard() *tg.InlineKeyboard {
 	if b.AutopayEnabled() {
 		toggle = "⛔️ خاموش کردن"
 	}
-	return ik(row(cb(toggle, "autopay_toggle")), row(cb("🔑 نمایش کلید اتصال", "autopay_key")),
+	uniq, exact := "🔐 مبلغ اختصاصی (توصیه‌شده)", "💵 مبلغ ثابت"
+	if b.AutopayAmountMode() == AutopayExact {
+		exact = "✅ " + exact
+	} else {
+		uniq = "✅ " + uniq
+	}
+	return ik(row(cb(toggle, "autopay_toggle")),
+		row(cb(uniq, "autopay_mode_unique")), row(cb(exact, "autopay_mode_exact")),
+		row(cb("🔑 نمایش کلید اتصال", "autopay_key")),
 		row(cb("♻️ ساخت کلید جدید", "autopay_newkey")),
 		row(cb("📨 آخرین پیامک‌ها", "autopay_sms"), cb("🧾 در انتظار واریز", "autopay_orders")),
 		row(cb("🔄 بروزرسانی", "autopay_home")))
@@ -112,6 +126,9 @@ func (c *Ctx) admAutopay() bool {
 	}
 	switch c.datain {
 	case "autopay_home":
+		c.edit(b.autopayPanelText(), b.autopayPanelKeyboard())
+	case "autopay_mode_unique", "autopay_mode_exact":
+		b.SetAutopayAmountMode(strings.TrimPrefix(c.datain, "autopay_mode_"))
 		c.edit(b.autopayPanelText(), b.autopayPanelKeyboard())
 	case "autopay_toggle":
 		if b.AutopayEnabled() {

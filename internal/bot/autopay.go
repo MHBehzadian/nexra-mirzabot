@@ -41,6 +41,31 @@ func (b *Bot) AutopaySettings() db.Row {
 
 func (b *Bot) AutopayEnabled() bool { return b.AutopaySettings().S("status") == "on" }
 
+// How the amount a customer pays is picked while autopay is on:
+//   - AutopayUnique (default, recommended): the price plus a few toman, so
+//     each order has its own amount and a deposit finds exactly its order;
+//   - AutopayExact: the price itself; a deposit of that amount confirms the
+//     oldest order waiting on it, whoever paid it.
+const (
+	AutopayUnique = "unique"
+	AutopayExact  = "exact"
+	kvAutopayMode = "autopay_amount_mode"
+)
+
+func (b *Bot) AutopayAmountMode() string {
+	if b.DB.KV(kvAutopayMode) == AutopayExact {
+		return AutopayExact
+	}
+	return AutopayUnique
+}
+
+func (b *Bot) SetAutopayAmountMode(m string) {
+	if m != AutopayExact {
+		m = AutopayUnique
+	}
+	b.DB.SetKV(kvAutopayMode, m)
+}
+
 // AutopaySet is autopay_set(); a nil value stores NULL.
 func (b *Bot) AutopaySet(field string, value any) {
 	b.AutopaySettings()
@@ -156,6 +181,13 @@ func (b *Bot) AutopayReserve(userID, basePrice string) (int64, bool) {
 		return 0, false
 	}
 	b.autopayReleaseOld()
+	if b.AutopayAmountMode() == AutopayExact {
+		// the price as it is; this customer's older orders for the same
+		// amount are dropped, so one deposit can't confirm a forgotten one
+		b.DB.Exec("UPDATE autopay_order SET status = 'replaced', closed_at = ? WHERE id_user = ? AND amount = ? AND status = 'open'", now(), userID, base)
+		b.DB.Exec("INSERT INTO autopay_order (id_user, base_price, amount, status, id_order, created_at) VALUES (?, ?, ?, 'open', '', ?)", userID, base, base, now())
+		return base, true
+	}
 	taken := map[int64]bool{}
 	for _, r := range b.DB.MustQuery("SELECT amount FROM autopay_order WHERE status = 'open'") {
 		taken[r.I("amount")] = true
@@ -328,9 +360,13 @@ func (b *Bot) autopayTellUnmatched(amount int64) {
 }
 
 // AutopayPriceNote is what the customer is told to pay.
-func AutopayPriceNote(amount int64) string {
+func AutopayPriceNote(amount int64, unique bool) string {
+	special := ""
+	if unique {
+		special = "\nاین عدد مخصوص سفارش شماست و پرداخت با همین عدد شناسایی می‌شود."
+	}
 	return "\n\n⚠️ مبلغ را <b>دقیقاً</b> " + nf(float64(amount)) + " تومان واریز کنید — نه کمتر، نه بیشتر." +
-		"\nاین عدد مخصوص سفارش شماست و پرداخت با همین عدد شناسایی می‌شود." +
+		special +
 		"\n\n🤖 واریزی شما به‌صورت هوشمند و خودکار بررسی و ظرف چند ثانیه تأیید می‌شود؛" +
 		" <b>نیازی به فرستادن رسید نیست</b>." +
 		"\nاگر تا ۱۵ دقیقه بعد از واریز تأیید نشد، به پشتیبانی پیام بدهید."

@@ -215,8 +215,10 @@ def admin(r):
 
 def autopay(r):
     A = ADMIN
-    r.step("autopay menu", msg(A, "💳 تأیید خودکار پرداخت"))
-    r.step("autopay on", cb(A, "autopay_toggle"))
+    r.step("autopay menu", msg(A, "💳 تأیید خودکار پرداخت"),
+           expect_diff="Go adds the amount mode (own amount / fixed price) to the auto-confirm menu")
+    r.step("autopay on", cb(A, "autopay_toggle"),
+           expect_diff="Go adds the amount mode (own amount / fixed price) to the auto-confirm menu")
     r.step("wallet", msg(U1, r_text(r, "text_Add_Balance"), username="ali"))
     r.step("amount", msg(U1, "200000", username="ali"))
     r.step("card (reserved amount)", cb(U1, "cart_to_offline", username="ali"),

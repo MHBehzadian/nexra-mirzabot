@@ -156,6 +156,7 @@ func (a *API) getAutopay(w http.ResponseWriter, r *http.Request) {
 	}
 	ok(w, map[string]any{
 		"mode":        mode,
+		"amount_mode": b.AutopayAmountMode(),
 		"enabled":     s.S("status") == "on",
 		"last_seen":   s.S("last_seen"),
 		"device":      s.S("device_info"),
@@ -193,7 +194,19 @@ func (a *API) putAutopay(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "mode must be off, no_review or sms")
 			return
 		}
-	} else if f.has("enabled") {
+	}
+	// amount_mode: "unique" (price + a few toman, each order its own
+	// amount) or "exact" (the price itself, first deposit wins)
+	if f.has("amount_mode") {
+		switch m := f.str("amount_mode"); m {
+		case bot.AutopayUnique, bot.AutopayExact:
+			a.B.SetAutopayAmountMode(m)
+		default:
+			fail(w, 400, "amount_mode must be unique or exact")
+			return
+		}
+	}
+	if !f.has("mode") && f.has("enabled") {
 		if f.boolean("enabled") {
 			a.B.AutopaySet("status", "on")
 		} else {
