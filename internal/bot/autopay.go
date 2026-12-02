@@ -23,8 +23,16 @@ import (
 const (
 	autopayOffsetMin = 1
 	autopayOffsetMax = 300
-	autopayHoldHours = 24
 	autopayReuseHour = 24
+)
+
+// A customer has an hour to pay the quoted amount; the order then expires
+// and the customer is told. A deposit SMS that reaches the server a little
+// late (the phone was offline) still finds an order that expired within
+// autopayGrace.
+const (
+	autopayHold  = time.Hour
+	autopayGrace = 15 * time.Minute
 )
 
 func now() string { return php.DateNow("Y-m-d H:i:s") }
@@ -170,8 +178,24 @@ func ParseSMS(raw string) ParsedSMS {
 }
 
 func (b *Bot) autopayReleaseOld() {
-	b.DB.Exec("UPDATE autopay_order SET status = 'expired', closed_at = ? WHERE status = 'open' AND created_at < ?",
-		now(), php.Date("Y-m-d H:i:s", time.Now().Unix()-autopayHoldHours*3600))
+	cut := php.Date("Y-m-d H:i:s", time.Now().Add(-autopayHold).Unix())
+	for _, r := range b.DB.MustQuery("SELECT id, id_user, amount FROM autopay_order WHERE status = 'open' AND created_at < ?", cut) {
+		res, err := b.DB.Exec("UPDATE autopay_order SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'", now(), r.S("id"))
+		if err != nil {
+			continue
+		}
+		if n, _ := res.RowsAffected(); n == 1 && b.TG != nil {
+			b.TG.SendMessage(r.S("id_user"), AutopayExpiredNote(r.I("amount")), nil, "HTML")
+		}
+	}
+}
+
+// AutopayExpiredNote tells a customer their hour to pay has run out.
+func AutopayExpiredNote(amount int64) string {
+	return "⏰ <b>مهلت پرداخت تمام شد</b>\n\n" +
+		"مهلت یک‌ساعته‌ی واریز مبلغ " + nf(float64(amount)) + " تومان به پایان رسید.\n\n" +
+		"• اگر هنوز واریز نکرده‌اید، این مبلغ را واریز نکنید؛ دوباره از منو «کارت به کارت» را بزنید تا مبلغ تازه بگیرید.\n" +
+		"• اگر واریز کرده‌اید، رسید را برای پشتیبانی بفرستید تا دستی تأیید شود."
 }
 
 // AutopayReserve reserves an amount nobody else is waiting on.
@@ -308,10 +332,13 @@ func (b *Bot) AutopayHandleSMS(raw, sender, sentAt string) map[string]any {
 		d.Exec("UPDATE autopay_sms SET status = 'unreadable' WHERE id = ?", smsID)
 		return map[string]any{"result": "unreadable"}
 	}
-	b.autopayReleaseOld()
+	// an order that expired only just now still counts (the SMS may have
+	// reached us late); open ones first
+	late := php.Date("Y-m-d H:i:s", time.Now().Add(-autopayHold-autopayGrace).Unix())
 	var order db.Row
 	for _, cand := range p.Candidates {
-		order = d.One("SELECT * FROM autopay_order WHERE amount = ? AND status = 'open' ORDER BY id ASC LIMIT 1", cand)
+		order = d.One("SELECT * FROM autopay_order WHERE amount = ? AND (status = 'open' OR (status = 'expired' AND created_at >= ?)) "+
+			"ORDER BY status = 'open' DESC, id ASC LIMIT 1", cand, late)
 		if order != nil {
 			d.Exec("UPDATE autopay_sms SET amount = ? WHERE id = ?", cand, smsID)
 			break
@@ -369,6 +396,7 @@ func AutopayPriceNote(amount int64, unique bool) string {
 		special +
 		"\n\n🤖 واریزی شما به‌صورت هوشمند و خودکار بررسی و ظرف چند ثانیه تأیید می‌شود؛" +
 		" <b>نیازی به فرستادن رسید نیست</b>." +
+		"\n\n⏳ این مبلغ فقط <b>یک ساعت</b> معتبر است (تا ساعت " + php.Date("H:i", time.Now().Add(autopayHold).Unix()) + ")." +
 		"\nاگر تا ۱۵ دقیقه بعد از واریز تأیید نشد، به پشتیبانی پیام بدهید."
 }
 

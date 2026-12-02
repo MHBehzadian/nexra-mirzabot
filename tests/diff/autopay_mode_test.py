@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pymysql
 
@@ -31,6 +33,11 @@ def send_sms(key, body):
                                  headers={"Content-Type": "application/json", "X-Autopay-Signature": sig})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
+
+
+def ago(minutes):
+    """A time the bot would have stored (Tehran), minutes ago."""
+    return (datetime.now(ZoneInfo("Asia/Tehran")) - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def main():
@@ -79,6 +86,27 @@ def main():
         cur.execute("SELECT Balance FROM user WHERE id = %s", (U,))
         after = int(float(cur.fetchone()[0]))
         check("exact: wallet charged 150,000", after - before == 150000, (before, after))
+
+        # ---- the one-hour limit
+        check("customer is told the hour limit", "یک ساعت" in text, text[-300:])
+        text, _ = flow(150000)  # a fresh order...
+        cur.execute("UPDATE autopay_order SET created_at = %s WHERE id_user = %s AND status = 'open'", (ago(70), U))
+        http("POST", menu_test.MOCK + "/__clear/" + menu_test.TOKEN)
+        flow(170000)  # anyone asking for an amount expires the stale orders
+        log = http("GET", menu_test.MOCK + "/__log/" + menu_test.TOKEN)[1]
+        cur.execute("SELECT status FROM autopay_order WHERE id_user = %s AND amount = 150000 ORDER BY id DESC LIMIT 1", (U,))
+        check("after an hour the order expires", cur.fetchone()[0] == "expired")
+        told = [c for c in menu_test.calls(log, "sendmessage") if "مهلت پرداخت تمام شد" in c.get("text", "")]
+        check("and the customer is told", told and all(str(t["chat_id"]) == str(U) for t in told), told)
+        cur.execute("SELECT Balance FROM user WHERE id = %s", (U,))
+        before = int(float(cur.fetchone()[0]))
+        res = send_sms(key, "واريز 1,500,000 ريال\nمانده 1,000,000")
+        check("a deposit 70 min after the quote still counts (late SMS)", res.get("result") == "paid", res)
+        cur.execute("SELECT Balance FROM user WHERE id = %s", (U,))
+        check("late deposit charged", int(float(cur.fetchone()[0])) - before == 150000)
+        cur.execute("UPDATE autopay_order SET status = 'expired', created_at = %s WHERE id_user = %s AND status = 'open'", (ago(80), U))
+        res = send_sms(key, "واريز 1,700,000 ريال\nمانده 2,000,000")
+        check("a deposit 80 min after the quote is not matched", res.get("result") == "unmatched", res)
 
         code, b = api("PUT", "/autopay", {"amount_mode": "nonsense"})
         check("bad mode refused", code == 400, b)

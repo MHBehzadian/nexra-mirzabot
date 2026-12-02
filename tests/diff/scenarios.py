@@ -108,7 +108,9 @@ def wallet(r):
     r.step("panel 2", cb(U3, "location_1", username="sara"))
     r.step("category 2", cb(U3, "categorylist_1", username="sara"))
     r.step("product 2", cb(U3, "prodcutservice_aa01", username="sara"))
-    r.step("pay", cb(U3, "confirmandgetservice", username="sara"))
+    # a second apart from the discounted purchase, so "the last service"
+    # is this one, not whichever random name sorts first
+    r.step("pay", lambda side: (time.sleep(1.1), cb(U3, "confirmandgetservice", username="sara"))[1])
     r.step("account", msg(U3, r_text(r, "text_account"), username="sara"))
     r.step("service card", lambda side: cb(U3, "product_" + last_service(r, side, U3), username="sara"))
     r.step("extend list", lambda side: cb(U3, "extend_" + last_service(r, side, U3), username="sara"))

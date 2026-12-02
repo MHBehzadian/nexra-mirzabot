@@ -45,6 +45,12 @@ func (b *Bot) RunCrons(stop <-chan struct{}) {
 			b.cronRemoveExpire()
 		}
 	})
+	// auto-confirm orders past their hour: expire them and tell the customer
+	every(time.Minute, "autopayexpire", func() {
+		if b.AutopayEnabled() {
+			b.autopayReleaseOld()
+		}
+	})
 	every(15*time.Minute, "configtest", func() {
 		if b.CronOn("test") {
 			b.cronConfigTest()
