@@ -242,6 +242,16 @@ cmd_panel_update() {
         rm -rf "$PANEL_SRC"
         git clone -q --depth 1 -b "$PANEL_BRANCH" "$PANEL_REPO" "$PANEL_SRC"
     fi
+    # the database must be at a migration the new code knows, or the new
+    # panel cannot start (it would be older than the one running here)
+    local rev=""
+    if [ -n "$PANEL_DATA" ] && [ -f "$PANEL_DATA/walpanel.db" ]; then
+        rev=$(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT version_num FROM alembic_version").fetchone()[0])' \
+            "$PANEL_DATA/walpanel.db" 2>/dev/null) || rev=""
+    fi
+    if [ -n "$rev" ] && ! grep -rqs "$rev" "$PANEL_SRC/backend/alembic/versions"; then
+        die "the panel running here is newer than $PANEL_BRANCH (its database is at migration $rev, which $PANEL_BRANCH does not have); nothing was changed. Merge that version into $PANEL_BRANCH first, or set PANEL_BRANCH= to the branch it came from."
+    fi
     say "building the panel image $PANEL_IMAGE (a few minutes)"
     docker tag "$(docker inspect -f '{{.Image}}' "$PANEL_C")" "$old" 2>/dev/null ||
         docker tag "$PANEL_IMAGE" "$old"
