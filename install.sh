@@ -213,8 +213,9 @@ panel_env() {
 
 panel_up() { # wait for the panel's login page
     local i
-    for i in $(seq 1 "${PANEL_WAIT:-90}"); do
+    for i in $(seq 1 "${PANEL_WAIT:-60}"); do
         curl -fsk -o /dev/null -m 3 "$1/login" && return 0
+        [ $((i % 10)) = 0 ] && echo "    … still starting ($((i * 3))s)"
         sleep 2
     done
     return 1
@@ -260,16 +261,31 @@ cmd_panel_update() {
     local files=() f
     IFS=, read -ra f <<< "$PANEL_FILES"
     for x in "${f[@]}"; do files+=(-f "$x"); done
-    (cd "$PANEL_DIR" && docker compose "${files[@]}" up -d --no-build --force-recreate "$PANEL_SERVICE")
-    find_panel || true # still the same container name if it already stopped
-    url="http://127.0.0.1:$(panel_var PORT 8000)/$(panel_var URLPATH dashboard)"
-    [ -n "$(panel_var SSL_CERTFILE)" ] && url="https${url#http}"
-    if ! panel_up "$url"; then
-        warn "the new panel did not come up — going back to the previous one"
+    # from here on the old panel is gone: going back is automatic on a
+    # failed start and on Ctrl+C, so the panel is never left down
+    panel_back() {
+        trap - INT TERM
+        local log="$BACKUPS/panel-failed-$ts.log"
+        docker logs --tail 200 "$PANEL_C" > "$log" 2>&1 || true
+        warn "$1 — going back to the previous panel (the new one's log: $log)"
+        tail -n 20 "$log" | sed 's/^/    | /'
         docker tag "$old" "$PANEL_IMAGE"
         (cd "$PANEL_DIR" && docker compose "${files[@]}" up -d --no-build --force-recreate "$PANEL_SERVICE")
-        die "panel update failed; the old panel runs again (logs: docker logs $PANEL_C)"
+        if panel_up "$url"; then
+            die "panel update failed; the previous panel runs again. Send $log to support."
+        fi
+        die "panel update failed and the previous panel is not answering yet either; check: docker logs $PANEL_C"
+    }
+    url="http://127.0.0.1:$(panel_var PORT 8000)/$(panel_var URLPATH dashboard)"
+    [ -n "$(panel_var SSL_CERTFILE)" ] && url="https${url#http}"
+    trap 'panel_back "interrupted"' INT TERM
+    (cd "$PANEL_DIR" && docker compose "${files[@]}" up -d --no-build --force-recreate "$PANEL_SERVICE")
+    find_panel || true # still the same container name if it already stopped
+    say "waiting for the new panel to answer at $url (up to 3 minutes; please don't stop it)"
+    if ! panel_up "$url"; then
+        panel_back "the new panel did not come up"
     fi
+    trap - INT TERM
     # only the newest previous image is kept, so updates don't fill the disk
     docker images --format '{{.Repository}}:{{.Tag}}' | grep '^nexra-panel-previous:' | grep -vxF "$old" |
         xargs -r docker rmi >/dev/null 2>&1 || true
