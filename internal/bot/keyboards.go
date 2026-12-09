@@ -184,12 +184,17 @@ func (c *Ctx) dropReplyKeyboard() {
 	if LoadButtons(c.db()).Mode != MenuInline {
 		return
 	}
-	r := c.b.TG.SendMessage(c.fromID, "…", map[string]any{"remove_keyboard": true}, "")
+	c.b.replyShown.Delete(c.fromID)
+	c.dropReplyKeyboardFor(c.fromID)
+}
+
+func (c *Ctx) dropReplyKeyboardFor(chat string) {
+	r := c.b.TG.SendMessage(chat, "…", map[string]any{"remove_keyboard": true}, "")
 	var m struct {
 		MessageID int64 `json:"message_id"`
 	}
 	if r.OK && json.Unmarshal(r.Result, &m) == nil && m.MessageID != 0 {
-		c.b.TG.DeleteMessage(c.fromID, m.MessageID)
+		c.b.TG.DeleteMessage(chat, m.MessageID)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 )
 
 // Version is shown on the admin login message ($version in PHP).
-var Version = "6.0.20-go"
+var Version = "6.0.21-go"
 
 type Bot struct {
 	Cfg *config.Config
@@ -33,8 +34,11 @@ type Bot struct {
 	labels labelCache // button styles by label (label_styles.go)
 
 	locks sync.Map // per-user mutex: updates of one user run one at a time
-	queue chan *tg.Update
-	wg    sync.WaitGroup
+	// users the bot last showed a keyboard under the text field; with the
+	// inline main menu it is removed when that menu comes next
+	replyShown sync.Map
+	queue      chan *tg.Update
+	wg         sync.WaitGroup
 }
 
 func New(cfg *config.Config, d *db.DB, t *tg.Client, logger *log.Logger) *Bot {
@@ -171,11 +175,46 @@ func (c *Ctx) db() *db.DB { return c.b.DB }
 // Telegram helpers named after the PHP ones
 
 func (c *Ctx) send(chat any, txt string, markup tg.Markup, parse string) tg.Response {
+	c.beforeSend(chat, markup)
 	return c.b.TG.SendMessage(chat, txt, markup, parse)
 }
 
 func (c *Ctx) sendHTML(chat any, txt string, markup tg.Markup) tg.Response {
+	c.beforeSend(chat, markup)
 	return c.b.TG.SendMessage(chat, txt, markup, "HTML")
+}
+
+// beforeSend keeps the keyboard under the text field from outliving its
+// step: a keyboard there (accept the rules, back, share number…) is noted,
+// and when the inline main menu is shown next, it is removed first.
+func (c *Ctx) beforeSend(chat any, markup tg.Markup) {
+	id := fmt.Sprint(chat)
+	switch k := markup.(type) {
+	case *tg.ReplyKeyboard:
+		if k != nil {
+			c.b.replyShown.Store(id, true)
+		}
+	case *tg.InlineKeyboard:
+		if isInlineMainMenu(k) {
+			if _, had := c.b.replyShown.LoadAndDelete(id); had {
+				c.dropReplyKeyboardFor(id)
+			}
+		}
+	}
+}
+
+func isInlineMainMenu(k *tg.InlineKeyboard) bool {
+	if k == nil {
+		return false
+	}
+	for _, r := range k.InlineKeyboard {
+		for _, b := range r {
+			if b.CallbackData != nil && strings.HasPrefix(*b.CallbackData, menuTapPrefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *Ctx) edit(txt string, markup tg.Markup) {

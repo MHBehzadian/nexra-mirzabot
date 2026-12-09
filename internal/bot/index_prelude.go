@@ -181,6 +181,9 @@ func (c *Ctx) prelude() bool {
 		return true
 	}
 	if c.text == T("users.rulesaccept") {
+		// the "accept" keyboard goes once the rules are accepted, even when
+		// it was shown before a restart (and so was not noted)
+		c.dropReplyKeyboard()
 		c.send(c.fromID, T("users.Rules"), c.kbMain(), "html")
 		c.setUser("roll_Status", "1")
 	}
