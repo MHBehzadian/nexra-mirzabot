@@ -7,7 +7,8 @@
 #     N=$(bash install.sh free-number) TOKEN='123:abc' DOMAIN='bot7.example.com' ADMIN='123456789' \
 #     NEXRA_SECRET='secret' CERT_EMAIL='you@example.com' EXTRA_ADMINS='987654321' bash install.sh
 #   NEXRA_PANEL_OWNER='reseller' gives the bot to that Nexra Panel admin by
-#   username instead of finding the owner by Telegram id.
+#   username instead of finding the owner by Telegram id, and makes them an
+#   admin of the bot (their Telegram id is read from the panel).
 #
 #   A domain bot needs only TOKEN, ADMIN and DOMAIN too: NEXRA_SECRET is random
 #   when not given, CERT_EMAIL is optional, nginx/certbot/MariaDB are installed.
@@ -630,6 +631,35 @@ tg_name() { # TOKEN [API] — the bot's name in Telegram
     { curl -s -m 10 "${2:-https://api.telegram.org}/bot$1/getMe" | json_get 'd["result"]["first_name"]'; } || true
 }
 
+# owner_admin_id: with NEXRA_PANEL_OWNER=<panel admin username>, that admin
+# also becomes an admin of the new bot: their Telegram id is read from Nexra
+# Panel and added to EXTRA_ADMINS. A name the panel does not know stops the
+# install before anything is made.
+owner_admin_id() {
+    [ -n "${NEXRA_PANEL_OWNER:-}" ] || return 0
+    panel_env
+    if [ -z "${NEXRA_PANEL_URL:-}" ] || [ -z "${NEXRA_PANEL_USER:-}" ]; then
+        warn "NEXRA_PANEL_OWNER: no Nexra Panel here and no NEXRA_PANEL_*; add the owner's Telegram id with EXTRA_ADMINS="
+        return 0
+    fi
+    local k=() tok out id
+    [ "${NEXRA_PANEL_INSECURE:-}" = 1 ] && k=(-k)
+    tok=$(curl -s "${k[@]}" -m 15 -X POST --data-urlencode "username=$NEXRA_PANEL_USER" --data-urlencode "password=$NEXRA_PANEL_PASS" \
+        "$NEXRA_PANEL_URL/login" | json_get 'd["data"]["access_token"]') || true
+    [ -n "$tok" ] || die "could not log in to Nexra Panel to look up $NEXRA_PANEL_OWNER; nothing was installed"
+    out=$(curl -s "${k[@]}" -m 15 -H "Authorization: Bearer $tok" "$NEXRA_PANEL_URL/superadmin/admins" |
+        OWNER="$NEXRA_PANEL_OWNER" json_get '[ "%s %s" % (a["username"], a.get("telegram_id") or "-") for a in d["data"] if a["username"].lower() == __import__("os").environ["OWNER"].lower()]') || true
+    [ -n "$out" ] || die "Nexra Panel has no admin called $NEXRA_PANEL_OWNER; check the name (nothing was installed)"
+    NEXRA_PANEL_OWNER=${out%% *}; id=${out##* }
+    export NEXRA_PANEL_OWNER
+    if [[ "$id" =~ ^[0-9]+$ ]]; then
+        case ",$EXTRA_ADMINS," in *",$id,"*) ;; *) EXTRA_ADMINS="${EXTRA_ADMINS:+$EXTRA_ADMINS,}$id" ;; esac
+        say "$NEXRA_PANEL_OWNER (Telegram id $id) will be an admin of the bot and its owner in Nexra Panel"
+    else
+        warn "$NEXRA_PANEL_OWNER has no Telegram id in Nexra Panel: the bot goes to them, but add them as a bot admin with EXTRA_ADMINS="
+    fi
+}
+
 panel_urls() { # the bot addresses Nexra Panel has, one per line ("?" if the login fails)
     [ -n "${NEXRA_PANEL_URL:-}" ] || return 0
     local k=() tok
@@ -729,6 +759,7 @@ cmd_new_ip() {
     DBPASS="${DBPASS:-$(openssl rand -hex 12)}"
     BACKUP_MINUTE="${BACKUP_MINUTE:-$((RANDOM % 60))}"
     EXTRA_ADMINS="${EXTRA_ADMINS:-}"
+    owner_admin_id
     local DBNAME="mirzabot${N}" DBUSER="mirza${N}user" CFG="$ETC/bot${N}.env" PORT IP URL
     PORT=$(port_for "$N")
     [[ "$ADMIN" =~ ^[0-9]+$ ]] || die "ADMIN must be a numeric Telegram id"
@@ -814,6 +845,7 @@ cmd_new() {
     DBPASS="${DBPASS:-$(openssl rand -hex 12)}"
     BACKUP_MINUTE="${BACKUP_MINUTE:-$((RANDOM % 60))}"
     EXTRA_ADMINS="${EXTRA_ADMINS:-}"
+    owner_admin_id
     local DBNAME="mirzabot${N}" DBUSER="mirza${N}user" CFG="$ETC/bot${N}.env" PORT
     PORT=$(port_for "$N")
 
