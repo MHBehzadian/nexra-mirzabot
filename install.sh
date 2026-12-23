@@ -77,6 +77,28 @@ port_for() { echo $((18000 + $1)); }
 
 # ----------------------------------------------------------------- binary
 
+# A private repository needs a GitHub token (read-only "Contents" access to
+# this repo is enough): GITHUB_TOKEN=…, or saved once in /root/.nexrabot-github-token.
+gh_token() {
+    if [ -n "${GITHUB_TOKEN:-}" ]; then echo "$GITHUB_TOKEN"; return; fi
+    [ -s /root/.nexrabot-github-token ] && tr -d ' \n\r' < /root/.nexrabot-github-token
+}
+
+# gh_asset TAG NAME OUT — a release file through the API (works for a
+# private repo with a token); TAG "latest" is the newest stable release
+gh_asset() {
+    local tok rel url
+    tok=$(gh_token)
+    [ -n "$tok" ] || return 1
+    if [ "$1" = latest ]; then rel="releases/latest"; else rel="releases/tags/$1"; fi
+    url=$(curl -fsSL -H "Authorization: Bearer $tok" "https://api.github.com/repos/$REPO/$rel" |
+        NAME="$2" python3 -c 'import json,os,sys
+d=json.load(sys.stdin)
+print(next((a["url"] for a in d.get("assets",[]) if a["name"]==os.environ["NAME"]),""))' 2>/dev/null) || return 1
+    [ -n "$url" ] || return 1
+    curl -fsSL -H "Authorization: Bearer $tok" -H "Accept: application/octet-stream" "$url" -o "$3"
+}
+
 install_binary() {
     if [ -n "${NEXRABOT_BIN:-}" ]; then
         install -m 0755 "$NEXRABOT_BIN" "$BIN.new"
@@ -89,6 +111,20 @@ install_binary() {
         esac
         local base="https://github.com/$REPO/releases/latest/download"
         [ "$RELEASE" != latest ] && base="https://github.com/$REPO/releases/download/$RELEASE"
+        if [ -n "$(gh_token)" ]; then
+            # private repository: through the API with the token
+            say "downloading nexrabot ($arch), release $RELEASE, with the GitHub token"
+            gh_asset "$RELEASE" "nexrabot-linux-$arch" "$BIN.new" ||
+                die "download failed: is the token valid and allowed to read $REPO?"
+            if gh_asset "$RELEASE" SHA256SUMS /tmp/nexrabot.sums; then
+                local want got
+                want=$(grep " nexrabot-linux-$arch\$" /tmp/nexrabot.sums | awk '{print $1}')
+                got=$(sha256sum "$BIN.new" | awk '{print $1}')
+                rm -f /tmp/nexrabot.sums
+                [ -n "$want" ] && [ "$want" != "$got" ] && { rm -f "$BIN.new"; die "checksum mismatch"; }
+            fi
+            chmod 0755 "$BIN.new"
+        else
         say "downloading nexrabot ($arch) from $base"
         if ! curl -fsSL "$base/nexrabot-linux-$arch" -o "$BIN.new"; then
             # no stable release yet: take the newest one (pre-releases too)
@@ -107,6 +143,7 @@ install_binary() {
             rm -f /tmp/nexrabot.sums
         fi
         chmod 0755 "$BIN.new"
+        fi
     fi
     "$BIN.new" version >/dev/null || { rm -f "$BIN.new"; die "the downloaded binary does not run"; }
     mv -f "$BIN.new" "$BIN"
