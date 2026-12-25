@@ -37,6 +37,11 @@
 #   Move a bot (users, services, settings) onto another Telegram bot:
 #     bash install.sh change-token <bot username> <new token>
 #
+#   Copy the shop of one bot (settings, servers, products, prices, card,
+#   texts, buttons) into a second bot of the same seller; customers, wallets
+#   and services are not copied:
+#     bash install.sh copy-settings <from bot> <to bot>
+#
 #   See every bot on this server, its state and whether it is in Nexra Panel:
 #     bash install.sh status
 #
@@ -597,6 +602,51 @@ cmd_change_token() {
 # reset <bot username> DELETE-ALL-DATA — the bot starts over with an empty
 # database (a full backup is kept). TOKEN= moves it to another Telegram bot
 # too, ADMIN= sets the main admin, EXTRA_ADMINS= adds more (the seller).
+# copy-settings <from bot> <to bot>: the shop of one bot into another one on
+# this server (a second bot for the same seller): settings, texts, buttons,
+# servers, products, categories, payment methods, discount codes, admins,
+# channels and help. Users, services, invoices and payments stay where they
+# are, and so does the auto-confirm phone pairing (one phone app, one bot).
+COPY_TABLES="setting textbot PaySetting marzban_panel product category Discount DiscountSell admin channels help affiliates"
+COPY_KV="buttons label_styles emoji_allowed autopay_amount_mode cron_card cron_remove cron_test cron_time cron_volume"
+cmd_copy_settings() {
+    local from="${1#@}" to="${2#@}" ff ft dbf dbt nt t cols k
+    [ -n "$from" ] && [ -n "$to" ] || die "usage: bash $0 copy-settings <from bot username> <to bot username>"
+    ff=$(grep -lix "BOT_USERNAME=$from" "$ETC"/bot*.env 2>/dev/null | head -1) || true
+    ft=$(grep -lix "BOT_USERNAME=$to" "$ETC"/bot*.env 2>/dev/null | head -1) || true
+    [ -n "$ff" ] || die "no Go bot @$from on this server (see: bash $0 status)"
+    [ -n "$ft" ] || die "no Go bot @$to on this server (see: bash $0 status)"
+    [ "$ff" != "$ft" ] || die "that is the same bot"
+    dbf=$(sed -n 's/^DB_NAME=//p' "$ff" | tr -d '"'); dbt=$(sed -n 's/^DB_NAME=//p' "$ft" | tr -d '"')
+    [ -n "$dbf" ] && [ -n "$dbt" ] && [ "$dbf" != "$dbt" ] || die "could not tell the two databases apart ($dbf / $dbt)"
+    nt=${ft##*/bot}; nt=${nt%.env}
+    mkdir -p "$BACKUPS"; chmod 700 "$BACKUPS"
+    "$BIN" db-dump -c "$ft" --out "$BACKUPS/bot$nt-before-copy-$(date +%Y%m%d_%H%M%S).sql.gz"
+    say "copying the shop of @$from into @$to"
+    systemctl stop "nexrabot@$nt"
+    for t in $COPY_TABLES; do
+        # only the columns both have, in case one schema is newer
+        cols=$(mysql -N -e "SELECT GROUP_CONCAT(CONCAT('\`',a.column_name,'\`') ORDER BY a.ordinal_position)
+            FROM information_schema.columns a JOIN information_schema.columns b
+              ON b.table_schema='$dbt' AND b.table_name=a.table_name AND b.column_name=a.column_name
+            WHERE a.table_schema='$dbf' AND a.table_name='$t'")
+        if [ -z "$cols" ] || [ "$cols" = NULL ]; then warn "  $t: not in both databases, skipped"; continue; fi
+        mysql -e "DELETE FROM \`$dbt\`.\`$t\`; INSERT INTO \`$dbt\`.\`$t\` ($cols) SELECT $cols FROM \`$dbf\`.\`$t\`" ||
+            die "copying $t failed; @$to is stopped, its backup is in $BACKUPS"
+        echo "    $t: $(mysql -N -e "SELECT COUNT(*) FROM \`$dbt\`.\`$t\`")"
+    done
+    # a copied discount code starts unused in the new shop
+    mysql -e "UPDATE \`$dbt\`.DiscountSell SET usedDiscount = 0" 2>/dev/null || true
+    for k in $COPY_KV; do
+        mysql -e "DELETE FROM \`$dbt\`.nexra_kv WHERE k = '$k';
+            INSERT INTO \`$dbt\`.nexra_kv SELECT * FROM \`$dbf\`.nexra_kv WHERE k = '$k'" 2>/dev/null || warn "  setting $k not copied"
+    done
+    systemctl start "nexrabot@$nt"
+    wait_healthy "http://127.0.0.1:$(port_for "$nt")/healthz" 30 || die "nexrabot@$nt did not start; see: journalctl -u nexrabot@$nt -n 50"
+    "$BIN" check -c "$ft"
+    say "done: @$to has the shop of @$from (its users and services start empty)"
+}
+
 cmd_reset() {
     local user="${1#@}" confirm="${2:-}" f n db other tables ts
     [ -n "$user" ] || die "usage: TOKEN=… ADMIN=… EXTRA_ADMINS=… bash $0 reset <bot username> DELETE-ALL-DATA"
@@ -1152,6 +1202,7 @@ case "${1:-new}" in
     free-number) cmd_free_number ;;
     change-token) cmd_change_token "${2:-}" "${3:-}" ;;
     reset) cmd_reset "${2:-}" "${3:-}" ;;
+    copy-settings) cmd_copy_settings "${2:-}" "${3:-}" ;;
     all) cmd_all ;;
     *) die "usage: install.sh [all|new|migrate|migrate-all|register|status|free-number|change-token|reset|panel-update|panel-link|rollback|update|keys]" ;;
 esac
