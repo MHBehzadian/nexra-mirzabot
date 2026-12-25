@@ -190,6 +190,25 @@ secure_config() {
     chmod 0640 "$1"
 }
 
+# get_cert DOMAIN EMAIL-ARGS… — certbot, waiting (up to 5 minutes) while
+# another certbot (the renewal timer) holds its lock
+get_cert() {
+    local d=$1 i out
+    shift
+    for i in $(seq 1 30); do
+        out=$(certbot --nginx -d "$d" --agree-tos --redirect --no-eff-email --non-interactive "$@" 2>&1) && { echo "$out" | tail -3; return 0; }
+        if echo "$out" | grep -q "Another instance of Certbot"; then
+            [ "$i" = 1 ] && say "another certbot is running (certificate renewal); waiting for it"
+            sleep 10
+            continue
+        fi
+        echo "$out" | tail -8
+        return 1
+    done
+    echo "$out" | tail -3
+    return 1
+}
+
 wait_healthy() { # url, seconds — passes only when the Go bot itself answers
     local i
     for i in $(seq 1 "$2"); do
@@ -998,7 +1017,7 @@ EOF
     say "SSL certificate"
     local email=(--register-unsafely-without-email)
     [ -n "$CERT_EMAIL" ] && email=(-m "$CERT_EMAIL")
-    certbot --nginx -d "$DOMAIN" --agree-tos --redirect --no-eff-email --non-interactive "${email[@]}" ||
+    get_cert "$DOMAIN" "${email[@]}" ||
         die "the SSL certificate for $DOMAIN was refused; check that its A record points at this server and port 80 is open"
     wait_healthy "https://$DOMAIN/healthz" 20 || die "https://$DOMAIN/healthz does not answer"
 
