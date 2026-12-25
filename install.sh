@@ -626,15 +626,37 @@ cmd_change_token() {
 # servers, products, categories, payment methods, discount codes, admins,
 # channels and help. Users, services, invoices and payments stay where they
 # are, and so does the auto-confirm phone pairing (one phone app, one bot).
+# bot_config NAME|NUMBER — the config file of one bot; a username that two
+# configs carry (the same bot installed twice) has to be given by number
+bot_config() {
+    local q="${1#@}" m n
+    if [[ "$q" =~ ^[0-9]+$ ]]; then
+        [ -f "$ETC/bot$q.env" ] || { warn "no bot $q (no $ETC/bot$q.env)" >&2; return 1; }
+        echo "$ETC/bot$q.env"; return 0
+    fi
+    m=$(grep -lix "BOT_USERNAME=$q" "$ETC"/bot*.env 2>/dev/null) || true
+    n=$(printf '%s\n' $m | grep -c . || true)
+    [ "$n" -gt 0 ] || { warn "no Go bot @$q on this server (see: bash $0 status)" >&2; return 1; }
+    if [ "$n" -gt 1 ]; then
+        warn "@$q is in $n configs; give the bot number instead:" >&2
+        local f
+        for f in $m; do
+            local db; db=$(sed -n 's/^DB_NAME=//p' "$f" | tr -d '"')
+            warn "  $(basename "$f" .env | sed 's/^bot//')  $(sed -n 's/^DOMAIN=//p' "$f")  products=$(mysql -N -e "SELECT COUNT(*) FROM product" "$db" 2>/dev/null) users=$(mysql -N -e "SELECT COUNT(*) FROM user" "$db" 2>/dev/null)" >&2
+        done
+        return 1
+    fi
+    echo "$m"
+}
+
 COPY_TABLES="setting textbot PaySetting marzban_panel product category Discount DiscountSell admin channels help affiliates"
 COPY_KV="buttons label_styles emoji_allowed autopay_amount_mode cron_card cron_remove cron_test cron_time cron_volume"
 cmd_copy_settings() {
     local from="${1#@}" to="${2#@}" ff ft dbf dbt nt t cols k
-    [ -n "$from" ] && [ -n "$to" ] || die "usage: bash $0 copy-settings <from bot username> <to bot username>"
-    ff=$(grep -lix "BOT_USERNAME=$from" "$ETC"/bot*.env 2>/dev/null | head -1) || true
-    ft=$(grep -lix "BOT_USERNAME=$to" "$ETC"/bot*.env 2>/dev/null | head -1) || true
-    [ -n "$ff" ] || die "no Go bot @$from on this server (see: bash $0 status)"
-    [ -n "$ft" ] || die "no Go bot @$to on this server (see: bash $0 status)"
+    [ -n "$from" ] && [ -n "$to" ] || die "usage: bash $0 copy-settings <from bot username or number> <to bot username or number>"
+    ff=$(bot_config "$from") || exit 1
+    ft=$(bot_config "$to") || exit 1
+    from=$(sed -n 's/^BOT_USERNAME=//p' "$ff"); to=$(sed -n 's/^BOT_USERNAME=//p' "$ft")
     [ "$ff" != "$ft" ] || die "that is the same bot"
     dbf=$(sed -n 's/^DB_NAME=//p' "$ff" | tr -d '"'); dbt=$(sed -n 's/^DB_NAME=//p' "$ft" | tr -d '"')
     [ -n "$dbf" ] && [ -n "$dbt" ] && [ "$dbf" != "$dbt" ] || die "could not tell the two databases apart ($dbf / $dbt)"
