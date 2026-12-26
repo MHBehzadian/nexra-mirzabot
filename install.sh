@@ -702,6 +702,9 @@ cmd_reset() {
         grep -qx "DB_NAME=$db" "$other" && die "$db is also the database of $other; not touching it"
     done
     case "${ADMIN:-}" in '' | *[!0-9]*) [ -z "${ADMIN:-}" ] || die "ADMIN must be a numeric Telegram id" ;; esac
+    # NEXRA_PANEL_OWNER=<panel admin>: they become an admin of the bot too
+    EXTRA_ADMINS="${EXTRA_ADMINS:-}"
+    owner_admin_id
 
     install_binary
     ts=$(date +%Y%m%d_%H%M%S)
